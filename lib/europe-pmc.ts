@@ -1,3 +1,5 @@
+import { decodeEntities, sliceSafe } from "./shared.ts"
+
 const EUROPE_PMC_API = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 const DEFAULT_MAX_CHARS = 18_000
 const HARD_MAX_CHARS = 24_000
@@ -246,11 +248,8 @@ type ExtractedSection = { heading: string; categories: BodySection[]; text: stri
 type SectionBuilder = { headingParts: string[]; categories: BodySection[]; paragraphs: string[] }
 
 function decodeXmlText(value: string): string {
-	const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }
-	return value
-		.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
-		.replace(/&#(\d+);/g, (_, decimal: string) => String.fromCodePoint(Number.parseInt(decimal, 10)))
-		.replace(/&([a-z]+);/gi, (entity, name: string) => named[name.toLowerCase()] ?? entity)
+	// One pass, so "&#38;lt;" decodes to "&lt;", not "<".
+	return decodeEntities(value)
 		.replace(/\s+/g, " ")
 		.replace(/\s+([,.;:!?])/g, "$1")
 		.trim()
@@ -414,7 +413,7 @@ function selectAndBoundSections(
 			break
 		}
 		const allocation = Math.max(1, Math.floor(remaining / (matching.length - index)))
-		const text = item.text.slice(0, allocation)
+		const text = sliceSafe(item.text, allocation)
 		const itemTruncated = text.length < item.text.length
 		const selectedCategory = item.categories.find((category) => all || requestedBody.includes(category)) ?? "other"
 		sections.push({ section: selectedCategory, heading: item.heading, text, truncated: itemTruncated })
@@ -426,7 +425,7 @@ function selectAndBoundSections(
 
 export async function fetchEuropePmcFulltext(params: EuropePmcFulltextParams, signal?: AbortSignal): Promise<EuropePmcResult> {
 	const identifier = normalizeEuropePmcIdentifier(params.identifier)
-	const requested = params.sections?.length ? params.sections : ["introduction", "methods", "results", "discussion", "conclusion"]
+	const requested: EuropePmcSection[] = params.sections?.length ? params.sections : ["introduction", "methods", "results", "discussion", "conclusion"]
 	const maxChars = params.max_chars ?? DEFAULT_MAX_CHARS
 	const searchUrl = new URL(`${EUROPE_PMC_API}/search`)
 	searchUrl.searchParams.set("query", identifier.query)

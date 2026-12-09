@@ -13,7 +13,6 @@ import {
 	stringArrayParam,
 	stringParam,
 	unique,
-	xmlDecode,
 } from "./shared.ts"
 
 export const DEFAULT_NCBI_API_KEY_ENV = "NCBI_API_KEY"
@@ -84,6 +83,42 @@ export function normalizePubmedQuery(
 	return fragments.join(" AND ")
 }
 
+/**
+ * Authors in list order, one per <Author> element, so a name never borrows parts from the next
+ * author. A person is "ForeName LastName" (Initials when there is no ForeName, LastName alone when
+ * there is neither); a group is its CollectiveName.
+ */
+export function parseAuthors(articleXml: string): string[] {
+	const names = Array.from(articleXml.matchAll(/<Author\b[^>]*>([\s\S]*?)<\/Author>/gi), ([, author = ""]) => {
+		const last = pickOne(/<LastName>([\s\S]*?)<\/LastName>/i, author)
+		if (last) {
+			const fore = pickOne(/<ForeName>([\s\S]*?)<\/ForeName>/i, author) ?? pickOne(/<Initials>([\s\S]*?)<\/Initials>/i, author)
+			return [fore, last].filter(Boolean).join(" ")
+		}
+		return pickOne(/<CollectiveName>([\s\S]*?)<\/CollectiveName>/i, author)
+	})
+	return unique(names)
+}
+
+type ESearchResponse = {
+	error?: unknown
+	esearchresult?: { idlist?: unknown; count?: string; ERROR?: unknown }
+}
+
+/**
+ * The PMIDs of an ESearch reply. NCBI can answer HTTP 200 with an error object instead of a
+ * result list; that is a failed search, never an empty one.
+ */
+function esearchIds(reply: ESearchResponse): string[] {
+	const result = reply.esearchresult
+	const error = result?.ERROR ?? reply.error
+	if (error !== undefined) throw new Error(`PubMed search failed: ${String(error).slice(0, 200)}`)
+	if (!Array.isArray(result?.idlist) || result.idlist.some((id) => typeof id !== "string")) {
+		throw new Error("PubMed search failed: the response had no result list")
+	}
+	return result.idlist as string[]
+}
+
 export function parsePubmedArticle(articleXml: string): PaperRecord {
 	const pmid = pickOne(/<PMID[^>]*>(.*?)<\/PMID>/i, articleXml)
 	const title = pickOne(/<ArticleTitle>([\s\S]*?)<\/ArticleTitle>/i, articleXml) ?? "Untitled"
@@ -103,25 +138,13 @@ export function parsePubmedArticle(articleXml: string): PaperRecord {
 	)
 	const publicationTypes = unique(pickAll(/<PublicationType[^>]*>([\s\S]*?)<\/PublicationType>/gi, articleXml))
 	const meshTerms = unique(pickAll(/<DescriptorName[^>]*>([\s\S]*?)<\/DescriptorName>/gi, articleXml))
-	const authors = unique(
-		Array.from(
-			articleXml.matchAll(
-				/<Author[\s\S]*?<LastName>(.*?)<\/LastName>[\s\S]*?(?:<ForeName>(.*?)<\/ForeName>|<Initials>(.*?)<\/Initials>)/gi,
-			),
-		).map((match) => {
-			const last = xmlDecode(match[1] ?? "")
-			const fore = xmlDecode(match[2] ?? match[3] ?? "")
-			return [fore, last].filter(Boolean).join(" ").trim()
-		}),
-	)
-	const collectiveAuthors = pickAll(/<CollectiveName>([\s\S]*?)<\/CollectiveName>/gi, articleXml)
 	return {
 		pmid,
 		pmcid,
 		doi,
 		title,
 		abstract,
-		authors: unique([...authors, ...collectiveAuthors]),
+		authors: parseAuthors(articleXml),
 		journal,
 		year: yearText ? Number(yearText) : undefined,
 		publication_types: publicationTypes,
@@ -148,8 +171,8 @@ export async function searchPubmed(params: PubmedSearchParams, signal?: AbortSig
 	esearchUrl.searchParams.set("term", query)
 	const hasApiKey = addNcbiApiKeyParam(esearchUrl, params.api_key)
 
-	const esearch = await fetchJson<{ esearchresult?: { idlist?: string[]; count?: string } }>(esearchUrl.toString(), signal)
-	const ids = esearch.esearchresult?.idlist ?? []
+	const esearch = await fetchJson<ESearchResponse>(esearchUrl.toString(), signal)
+	const ids = esearchIds(esearch)
 	if (ids.length === 0) {
 		return { tool: "pubmed_search", count: 0, papers: [], query, total: Number(esearch.esearchresult?.count ?? 0), events }
 	}

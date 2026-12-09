@@ -78,9 +78,11 @@ export async function zoteroGet<T>(url: string, apiKey: string, signal?: AbortSi
 	})
 	updateBackoffFromResponse(response)
 	if (!response.ok) {
-		const text = await response.text().catch(() => "")
-		const snippet = text ? `: ${text.slice(0, 200)}` : ""
-		throw new Error(`Zotero API ${response.status} ${response.statusText} for ${url}${snippet}`)
+		// The body is not quoted: it can echo request details, and the message reaches results
+		// (providers.zotero.reason). The status and path are enough to diagnose the failure.
+		await response.body?.cancel().catch(() => {})
+		const status = [response.status, response.statusText].filter(Boolean).join(" ")
+		throw new Error(`Zotero API ${status} for ${new URL(url).pathname}`)
 	}
 	return { data: (await response.json()) as T, response }
 }
@@ -217,10 +219,19 @@ export function zoteroItemToPaperRecord(item: ZoteroItem): PaperRecord {
 	}
 }
 
+/**
+ * The `rel="next"` page of a Link header. The key goes with every page request, so only pages on
+ * the Zotero API itself are followed; any other link ends the scan.
+ */
 function parseNextLink(linkHeader: string | null): string | undefined {
-	if (!linkHeader) return undefined
-	const match = linkHeader.match(/<([^>]+)>;\s*rel=["']next["']/i)
-	return match?.[1]
+	const next = linkHeader?.match(/<([^>]+)>;\s*rel=["']next["']/i)?.[1]
+	if (!next) return undefined
+	try {
+		const url = new URL(next)
+		return url.origin === ZOTERO_API_BASE ? url.toString() : undefined
+	} catch {
+		return undefined
+	}
 }
 
 export type ZoteroTopItemsResult = { items: ZoteroItem[]; total: number; next?: string }
@@ -334,13 +345,19 @@ export async function prepareZoteroOwnership({
 	return { index, library: ctx.library, libraryItems: items.length, total }
 }
 
-export function markPapersWithZoteroOwnership(papers: PaperRecord[], index: ZoteroOwnershipIndex): PaperRecord[] {
+/**
+ * Mark each candidate with in_zotero (and zotero_key) when it matches the ownership index.
+ * When the scan covered the whole library, non-matches get in_zotero: false ("checked, not
+ * owned"). After a partial scan they keep in_zotero absent ("not known"), since the paper may sit
+ * beyond the scanned items.
+ */
+export function markPapersWithZoteroOwnership(papers: PaperRecord[], index: ZoteroOwnershipIndex, completeScan = true): PaperRecord[] {
 	return papers.map((paper) => {
 		for (const key of dedupeKeys(paper)) {
 			const zoteroKey = index.get(key)
 			if (zoteroKey) return { ...paper, in_zotero: true, zotero_key: zoteroKey }
 		}
-		return { ...paper, in_zotero: false }
+		return completeScan ? { ...paper, in_zotero: false } : paper
 	})
 }
 

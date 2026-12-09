@@ -9,7 +9,6 @@ apt_packages=()
 command -v curl >/dev/null 2>&1 || apt_packages+=(curl)
 command -v node >/dev/null 2>&1 || apt_packages+=(nodejs)
 command -v npm >/dev/null 2>&1 || apt_packages+=(npm)
-command -v python3 >/dev/null 2>&1 || apt_packages+=(python3)
 
 if ((${#apt_packages[@]})); then
 	printf '[setup] Installing missing packages: %s\n' "${apt_packages[*]}"
@@ -29,8 +28,7 @@ else
 	printf '[setup] Bun is already installed.\n'
 fi
 
-printf '[setup] Ready (Node %s, npm %s, Bun %s, Python %s).\n' \
+printf '[setup] Ready (Node %s, npm %s, Bun %s).\n' \
 	"$(node --version)" \
 	"$(npm --version)" \
-	"$(bun --version)" \
-	"$(python3 --version | awk '{print $2}')"
+	"$(bun --version)"
