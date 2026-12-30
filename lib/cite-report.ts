@@ -1,17 +1,24 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { isAbsolute, join, resolve } from "node:path"
+import { join } from "node:path"
 
 import { buildReport } from "./report/report.ts"
 import type { Experiment, ReportMode, ReportPaper } from "./report/types.ts"
 import type { ExtractionCounts } from "./report/experiments.ts"
 import type { Synthesis } from "./report/synthesis.ts"
-import { booleanParam, enumParam, stringParam } from "./shared.ts"
+import { openReview, saveReport, type ReviewEntry } from "./report/review.ts"
+import { booleanParam, enumParam, resolvePath, stringArrayParam, stringParam } from "./shared.ts"
 
 export type CiteReportParams = {
-	output_dir: string
+	/** The review's folder name: files go to <base_dir>/literature_review/<review_name>/outputs/ with a review.json beside them. */
+	review_name?: string
+	base_dir?: string
+	queries?: string[]
+	/** Deprecated: a folder to write the report files to, with no review.json. */
+	output_dir?: string
 	papers?: ReportPaper[]
 	papers_path?: string
 	topic?: string
+	synthesis_markdown?: string
 	mode?: ReportMode
 	experiments?: Experiment[]
 	full_text_requested?: boolean
@@ -25,6 +32,7 @@ export type CiteReportResult = {
 	rows: number
 	synthesis: Synthesis
 	extraction?: ExtractionCounts
+	review?: ReviewEntry
 }
 
 const EXPERIMENT_FIELDS = [
@@ -99,21 +107,24 @@ export function parseCiteReportInput(input: Record<string, unknown>): CiteReport
 		})
 		experiments = input.experiments as Experiment[]
 	}
+	const review_name = stringParam(input, "review_name")
+	const output_dir = stringParam(input, "output_dir")
+	if ((review_name === undefined) === (output_dir === undefined)) {
+		throw new Error("Give review_name (or, deprecated, output_dir), not both")
+	}
 	return {
-		output_dir: stringParam(input, "output_dir", true)!,
+		review_name,
+		base_dir: stringParam(input, "base_dir"),
+		queries: stringArrayParam(input, "queries"),
+		output_dir,
 		papers: input.papers === undefined ? undefined : checkPapers(input.papers, "papers"),
 		papers_path: input.papers_path === undefined ? undefined : stringParam(input, "papers_path", true),
 		topic: stringParam(input, "topic"),
+		synthesis_markdown: stringParam(input, "synthesis_markdown"),
 		mode: enumParam(input, "mode", ["general", "preclinical"]),
 		experiments,
 		full_text_requested: booleanParam(input, "full_text_requested"),
 	}
-}
-
-/** Relative paths resolve from `baseDir`. Models sometimes prefix paths with @, as in file mentions. */
-function resolvePath(baseDir: string, path: string): string {
-	const cleaned = path.startsWith("@") ? path.slice(1) : path
-	return isAbsolute(cleaned) ? cleaned : resolve(baseDir, cleaned)
 }
 
 async function loadPapers(params: CiteReportParams, baseDir: string): Promise<ReportPaper[]> {
@@ -136,12 +147,16 @@ export async function writeCiteReport(params: CiteReportParams, baseDir: string,
 	const report = buildReport({
 		papers,
 		topic: params.topic,
+		synthesis_markdown: params.synthesis_markdown,
 		mode: params.mode,
 		experiments: params.experiments,
 		full_text_requested: params.full_text_requested,
 	})
 	if (signal?.aborted) throw new Error("Request aborted")
-	const outputDir = resolvePath(baseDir, params.output_dir)
+	const review = params.review_name === undefined
+		? undefined
+		: await openReview(resolvePath(baseDir, params.base_dir ?? "."), params.review_name)
+	const outputDir = review ? join(review.folder, "outputs") : resolvePath(baseDir, params.output_dir!)
 	await mkdir(outputDir, { recursive: true })
 	const files: Record<string, string> = {}
 	for (const [name, content] of Object.entries(report.files)) {
@@ -150,6 +165,12 @@ export async function writeCiteReport(params: CiteReportParams, baseDir: string,
 		await writeFile(path, content, { encoding: "utf8", signal })
 		files[name] = path
 	}
+	const saved = review && await saveReport(review, {
+		topic: params.topic ?? review.name.replaceAll("_", " "),
+		queries: params.queries ?? [],
+		paper_count: papers.length,
+		files: Object.keys(files).map((name) => `outputs/${name}`),
+	})
 	return {
 		tool: "cite_report",
 		output_dir: outputDir,
@@ -157,5 +178,6 @@ export async function writeCiteReport(params: CiteReportParams, baseDir: string,
 		rows: report.rows,
 		synthesis: report.synthesis,
 		...(report.extraction ? { extraction: report.extraction } : {}),
+		...(saved ? { review: saved } : {}),
 	}
 }

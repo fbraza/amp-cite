@@ -1,12 +1,20 @@
 import type { PluginAPI } from "@ampcode/plugin"
 
 import { parseCiteReportInput, writeCiteReport } from "./lib/cite-report.ts"
+import { writeLiteraturePane } from "./lib/literature-pane.ts"
+import { listLiteratureReviews, recordLiteratureReview } from "./lib/report/review.ts"
 import { EUROPE_PMC_SECTIONS, fetchEuropePmcFulltext, parseEuropePmcInput } from "./lib/europe-pmc.ts"
 import { parseLiteratureInput, searchLiterature } from "./lib/literature-search.ts"
 import { parsePubmedInput, searchPubmed } from "./lib/pubmed.ts"
 import { parseZoteroInput, searchZotero } from "./lib/zotero.ts"
 
 export const description = "Searches PubMed and Zotero and bundles a guided literature-research workflow with verified citations and structured synthesis."
+
+/** Where relative paths resolve from: the workspace root, else the current directory. */
+function workspaceRoot(amp: PluginAPI): string {
+	const root = amp.system?.workspaceRoot
+	return root ? amp.helpers.filePathFromURI(root) : process.cwd()
+}
 
 function jsonResult(value: unknown): string {
 	return JSON.stringify(value, null, 2)
@@ -131,9 +139,19 @@ const experimentSchema = {
 const citeReportInputSchema = {
 	type: "object" as const,
 	properties: {
+		review_name: {
+			type: "string",
+			description:
+				"3 to 7 lowercase words joined by underscores that sum up the search, such as nlrp3_inhibition_alzheimers_mouse_models. The files go to <base_dir>/literature_review/<review_name>/outputs/ with a review.json beside them; the same name updates the same review.",
+		},
+		base_dir: {
+			type: "string",
+			description: "Project folder that holds literature_review/ (default: the workspace root; relative paths resolve from it).",
+		},
+		queries: { type: "array", items: { type: "string" }, description: "The PubMed queries behind the review, kept in review.json." },
 		output_dir: {
 			type: "string",
-			description: "Review folder to write the report files to. Created if missing; relative paths resolve from the workspace root.",
+			description: "Deprecated: use review_name. A folder to write the report files to, with no review.json.",
 		},
 		papers: { type: "array", items: reportPaperSchema, description: "Screened papers in report order. Give papers or papers_path, not both." },
 		papers_path: {
@@ -141,6 +159,11 @@ const citeReportInputSchema = {
 			description: "JSON file holding the papers: an array, or an object with a papers array such as a saved search_results.json.",
 		},
 		topic: { type: "string", description: "Review topic for the narrative heading." },
+		synthesis_markdown: {
+			type: "string",
+			description:
+				"The review itself, written by you from the abstracts or excerpts you read: Markdown with numbered citations [1, 2] that match the table's # column; where studies agree and contradict each other, what is untested, hypotheses. It becomes literature_report.md, followed by the generated summary and per-paper table as an appendix. Without it the report is only the generated counts and the table.",
+		},
 		mode: {
 			type: "string",
 			enum: ["general", "preclinical"],
@@ -153,7 +176,54 @@ const citeReportInputSchema = {
 		},
 		full_text_requested: { type: "boolean", description: "Adds the Evidence Source column; every paper must then carry evidence_source." },
 	},
-	required: ["output_dir"],
+}
+
+const baseDirProperty = {
+	type: "string",
+	description: "Project folder to search for literature_review/ folders, at any depth (default: the workspace root; relative paths resolve from it).",
+}
+
+const literatureReviewsInputSchema = {
+	type: "object" as const,
+	properties: {
+		base_dir: baseDirProperty,
+		unsynced: { type: "boolean", description: "Only reviews whose report is not online: pending, failed or expired." },
+	},
+}
+
+const literatureReviewRecordInputSchema = {
+	type: "object" as const,
+	properties: {
+		review_name: { type: "string", description: "The review's name, as literature_reviews lists it." },
+		base_dir: { type: "string", description: "The folder that holds the review's literature_review/ (its base_dir in literature_reviews; default: the workspace root)." },
+		status: {
+			type: "string",
+			enum: ["online", "failed"],
+			description: "online: the report was published as an artifact (give artifact_id, artifact_url and version). failed: it was not (give error).",
+		},
+		artifact_id: { type: "string", description: "The artifact's ID, so the next publish updates it." },
+		artifact_url: { type: "string", description: "The artifact's URL." },
+		version: { type: "integer", description: "The artifact revision just published." },
+		expires_at: { type: "string", description: "When the artifact expires (ISO 8601), if it does." },
+		error: { type: "string", description: "Why the publish failed." },
+	},
+	required: ["review_name", "status"],
+}
+
+const literaturePaneInputSchema = {
+	type: "object" as const,
+	properties: {
+		folder: { type: "string", description: "Folder whose reviews, at any depth, the pane lists (default: the workspace root)." },
+		output_path: {
+			type: "string",
+			description: "Where to write the HTML page (default: literature_review/literature_pane.html in the folder).",
+		},
+		theme: {
+			type: "string",
+			enum: ["theme-0", "theme-1", "theme-2", "theme-3", "theme-4", "theme-5", "theme-6"],
+			description: "The reader's Amp color palette, their color_theme setting (default theme-0). The page follows their light or dark mode by itself.",
+		},
+	},
 }
 
 export default async function ampCitePlugin(amp: PluginAPI) {
@@ -197,12 +267,40 @@ export default async function ampCitePlugin(amp: PluginAPI) {
 	amp.registerTool({
 		name: "cite_report",
 		description:
-			"Write the literature report for screened papers to a review folder: narrative summary (literature_report.md), per-paper summary table (Markdown and paper_summary_table.csv), analysis_object.json and, in preclinical mode, experiment_extraction.csv. Writes local files only; never reaches the network.",
+			"Write the literature report for screened papers to literature_review/<review_name>/outputs/, with a review.json beside it: narrative summary (literature_report.md), per-paper summary table (Markdown and paper_summary_table.csv), analysis_object.json and, in preclinical mode, experiment_extraction.csv. Writes local files only; never reaches the network.",
 		inputSchema: citeReportInputSchema,
 		async execute(input, ctx) {
-			const root = amp.system?.workspaceRoot
-			const baseDir = root ? amp.helpers.filePathFromURI(root) : process.cwd()
-			return jsonResult(await writeCiteReport(parseCiteReportInput(input), baseDir, ctx?.signal))
+			return jsonResult(await writeCiteReport(parseCiteReportInput(input), workspaceRoot(amp), ctx?.signal))
+		},
+	})
+
+	amp.registerTool({
+		name: "literature_reviews",
+		description:
+			"List the literature reviews saved at or below a folder (every literature_review/<name>/review.json, at any depth), newest first, with each one's folder, base_dir, status (pending, online, failed or expired) and artifact. Reads local files only.",
+		inputSchema: literatureReviewsInputSchema,
+		async execute(input) {
+			return jsonResult(await listLiteratureReviews(input, workspaceRoot(amp)))
+		},
+	})
+
+	amp.registerTool({
+		name: "literature_review_record",
+		description:
+			"Record in a review's review.json whether publishing its report as an Amp artifact worked: online with the artifact's ID, URL and revision, or failed with the error. Writes local files only.",
+		inputSchema: literatureReviewRecordInputSchema,
+		async execute(input) {
+			return jsonResult(await recordLiteratureReview(input, workspaceRoot(amp)))
+		},
+	})
+
+	amp.registerTool({
+		name: "literature_pane",
+		description:
+			"Write the Literature pane: one self-contained HTML page listing the reviews at or below a folder (at any depth) with their status and report links, and each review's papers as cards. Publish the returned html_path with the artifact tool as a pages artifact. Writes local files only.",
+		inputSchema: literaturePaneInputSchema,
+		async execute(input) {
+			return jsonResult(await writeLiteraturePane(input, workspaceRoot(amp)))
 		},
 	})
 

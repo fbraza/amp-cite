@@ -1,3 +1,5 @@
+import { isAbsolute, resolve } from "node:path"
+
 import type { PaperRecord } from "./types.ts"
 
 export const USER_AGENT = "amp-cite/0.1 (+https://github.com/fbraza/amp-cite)"
@@ -199,4 +201,10 @@ export function enumParam<T extends string>(
 	if (value === undefined) return undefined
 	if (typeof value === "string" && values.includes(value as T)) return value as T
 	throw new Error(`${key} must be one of: ${values.join(", ")}`)
+}
+
+/** Relative paths resolve from `baseDir`. Models sometimes prefix paths with @, as in file mentions. */
+export function resolvePath(baseDir: string, path: string): string {
+	const cleaned = path.startsWith("@") ? path.slice(1) : path
+	return isAbsolute(cleaned) ? cleaned : resolve(baseDir, cleaned)
 }

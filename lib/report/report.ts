@@ -12,6 +12,8 @@ import type { Experiment, ReportMode, ReportPaper } from "./types.ts"
 export type ReportParams = {
 	papers: readonly ReportPaper[]
 	topic?: string
+	/** The review itself, written by the agent: it becomes the report, with the generated summary and table as an appendix. */
+	synthesis_markdown?: string
 	mode?: ReportMode
 	experiments?: readonly Experiment[]
 	full_text_requested?: boolean
@@ -46,9 +48,12 @@ export function buildReport(params: ReportParams): ReportResult {
 	// Extracted records line up with the papers; curated ones are matched by PMID, then DOI.
 	const rows = buildTableRows(params.papers, experiments, mode, fullTextRequested, extracted)
 	const synthesis = synthesizeLiterature(params.papers, experiments, topic, mode)
+	const written = params.synthesis_markdown?.trim() || undefined
 
 	const files: ReportFiles = {
-		"literature_report.md": `# Literature Report\n\n${synthesis.narrative_markdown}\n\n${rowsToMarkdown(rows)}`,
+		"literature_report.md": written
+			? `${written}\n\n---\n\n## Appendix: screened papers\n\n${synthesis.narrative_markdown}\n\n${rowsToMarkdown(rows)}`
+			: `# Literature Report\n\n${synthesis.narrative_markdown}\n\n${rowsToMarkdown(rows)}`,
 		"analysis_object.json": JSON.stringify(
 			{
 				topic,
@@ -56,6 +61,7 @@ export function buildReport(params: ReportParams): ReportResult {
 				papers: params.papers,
 				experiments: experiments ?? [],
 				synthesis,
+				synthesis_markdown: written,
 				table_rows: rows,
 			},
 			null,

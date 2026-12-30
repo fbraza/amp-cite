@@ -86,6 +86,17 @@ test("exports carry opt-in provenance through markdown, CSV and analysis JSON", 
 	assert.equal(JSON.parse(withSource.files["analysis_object.json"]).table_rows[0]["Evidence Source"], "Europe PMC OA full-text excerpt")
 })
 
+test("the written review is the report, and the generated summary and table follow it as an appendix", async () => {
+	const markdown = (synthesis_markdown?: string) => buildReport({ papers: [paper()], topic: "NLRP3", synthesis_markdown }).files["literature_report.md"]
+	assert.match(markdown("# My review\n\nStudies agree that X [1]. \n"), /^# My review\n\nStudies agree that X \[1\]\.\n\n---\n\n## Appendix: screened papers\n\nLiterature summary for \*\*NLRP3\*\*\.[\s\S]*## Paper Summary Table/)
+	for (const none of [markdown(), markdown("  \n ")]) assert.match(none, /^# Literature Report\n\nLiterature summary for[\s\S]*## Paper Summary Table/)
+	assert.equal(JSON.parse(buildReport({ papers: [paper()], synthesis_markdown: "Text." }).files["analysis_object.json"]).synthesis_markdown, "Text.")
+	await withDirectory(async (cwd) => {
+		const result = await runTool({ papers: [paper()], output_dir: "review", synthesis_markdown: "# Written review" }, cwd)
+		assert.match(await readFile(result.files["literature_report.md"]!, "utf8"), /^# Written review\n\n---\n\n## Appendix/)
+	})
+})
+
 test("an empty paper set produces a report and analysis but no table CSV", () => {
 	const result = buildReport({ papers: [] })
 	assert.equal(result.rows, 0)
@@ -141,7 +152,7 @@ test("cite_report writes every report file into output_dir and returns their pat
 			"paper_summary_table.csv",
 		])
 		for (const path of Object.values(data.files)) assert.ok(path.startsWith(outputDir) && existsSync(path), path)
-		assert.match(await readFile(data.files["literature_report.md"]!, "utf8"), /Literature synthesis for \*\*NLRP3\*\*\./)
+		assert.match(await readFile(data.files["literature_report.md"]!, "utf8"), /Literature summary for \*\*NLRP3\*\*\./)
 		assert.equal(JSON.parse(await readFile(data.files["analysis_object.json"]!, "utf8")).mode, "preclinical")
 		assert.equal(data.rows, 1)
 		assert.deepEqual(data.synthesis.year_range, [2024, 2024])

@@ -7,6 +7,9 @@ builtin-tools:
   - zotero_search
   - europe_pmc_fulltext
   - cite_report
+  - literature_reviews
+  - literature_review_record
+  - literature_pane
 ---
 
 # Researching Literature
@@ -35,8 +38,8 @@ Do not use this skill for:
 - Weight evidence quality by study design and replication.
 - Use inline numbered citations like `[1]` or `[1, 2]` in narrative synthesis.
 - Ground substantive claims in returned full abstracts or Europe PMC excerpts, never search-result snippets or metadata alone.
-- Never overwrite outputs from a previous literature search.
-- Never write literature-review outputs directly to generic shared paths under `results/`.
+- Never reuse a review's name for a different question: the same `review_name` replaces that review's report.
+- Never write literature-review outputs anywhere but the review's own folder.
 
 ## Standard workflow
 
@@ -52,32 +55,15 @@ Determine:
 
 Ask at most one concise clarification round, and only for materially missing scope that would change the search. Do not re-ask facts the user supplied. If clarification is unnecessary or unanswered, proceed without blocking using the stated defaults: all dates, species, and study designs; general review mode; and abstract-level evidence.
 
-### Step 2 — Create a dedicated output folder
+### Step 2 — Name the review
 
-For every new literature review or literature research task, create a new dedicated folder under `results/literature_review/` before generating files.
+Every review is a folder, `results/literature_review/<review_name>/`, with its report files in `outputs/` and a `review.json` that `cite_report` writes beside them: topic, queries, paper count, files, and whether the report is online as an Amp artifact.
 
-Use the path `results/literature_review/<subject_of_study>/`, where `<subject_of_study>` is a short **snake_case title summary of the theme** of the literature search. Derive it from the scope clarified in Step 1: lower case, words separated by single underscores, no spaces, hyphens, or punctuation. For example, a review on **trained immunity in transplantation** becomes:
+Sum up the search as a `review_name`: 3 to 7 lowercase words or numbers joined by underscores, derived from the scope in Step 1. A review on **trained immunity in transplantation** becomes `trained_immunity_in_transplantation`; others are `sirna_lung_transplant_new_treatments` or `multiomics_ml_biomarkers_in_pgd`.
 
-- `results/literature_review/trained_immunity_in_transplantation/`
+Call `literature_reviews` first. It lists every review at or below the workspace, nested folders included. Reuse a name only to redo that review; give a different question a different name.
 
-Other examples:
-- `results/literature_review/sirna_lung_transplant_new_treatments/`
-- `results/literature_review/multiomics_ml_biomarkers_in_pgd/`
-
-All generated files for that search session must be saved inside this dedicated subject folder, including:
-- `literature_report.md`
-- `paper_summary_table.csv`
-- `search_log.md`
-- `analysis_object.json`, and `experiment_extraction.csv` in preclinical mode
-
-Never write outputs directly to the parent folder or to the `results/` root, for example:
-- `results/literature_review/literature_report.md`
-- `results/literature_review/paper_summary_table.csv`
-- `results/literature_report.md`
-
-If a folder for a previous search on the same subject already exists, create a new folder with a distinct descriptive `<subject_of_study>` title rather than using versioned filenames.
-
-At the end of the task, clearly report the exact output folder and generated file paths to the user.
+Save `search_log.md` in the review folder, and the merged search results as `outputs/search_results.json` (an object with a `papers` array) when you keep them. At the end of the task, report the review folder and the files written.
 
 ### Step 3 — Search
 
@@ -130,15 +116,31 @@ Full-text availability must not raise or lower a paper's evidence-quality rankin
 
 ### Step 5 — Synthesis
 
-Always produce:
-1. a narrative synthesis with inline numbered citations
-2. a per-paper structured summary table
+The review is yours to write: `cite_report` only counts papers and builds the table. Write it for the user's question, from the abstracts or excerpts you read, as one Markdown document. A good review has:
 
-Call `cite_report` with the review folder as `output_dir` and the screened papers in citation order (the table's `#` column follows that order): pass `papers` inline, or `papers_path` pointing at a saved JSON file such as `search_results.json` (an array, or an object with `.papers`). Search records are accepted as they are. It writes `literature_report.md` (a generated summary of counts, year range, study-type and evidence-quality breakdowns, top titles, then the summary table), `paper_summary_table.csv` and `analysis_object.json`. Write your narrative synthesis into `literature_report.md` after the generated summary and before the table, and keep the table as generated.
+- A title, the **scope** (what was asked and what was left out), and a **bottom line** that answers the question in a few numbered points, each with its citations.
+- **Evidence grading**: what you read in full and what only as an abstract, and what causal, associative, descriptive and review mean in your tables.
+- A section per sub-question or theme, each opening with a short answer, then a table of the papers it rests on (PMID, first author, year, journal, species or model, read status, the finding and its direction).
+- Where the user gave their own data or hypothesis, a separate section that maps the literature onto it and says it is inference, not validation.
+- **Gaps**, **residual risks** and a short **search log** (queries, what was not covered, which papers are in Zotero).
+
+Number the citations `[1, 2]` to match the order of the papers you pass, which is the table's `#` column. Say where studies agree, where they contradict each other, and what remains untested.
+
+1. Write the review first.
+2. Call `cite_report` with `review_name`, `base_dir: "results"`, the exact `queries` you ran, the `topic`, your review as `synthesis_markdown`, and the screened papers in citation order: pass `papers` inline, or `papers_path` pointing at a saved JSON file such as `search_results.json` (an array, or an object with `.papers`). Search records are accepted as they are. It writes to `outputs/` `literature_report.md` (your review, then an appendix with the generated summary of counts, year range, study-type and evidence-quality breakdowns, top titles, and the per-paper table), `paper_summary_table.csv` and `analysis_object.json`.
+3. To change the review later, call `cite_report` again with the new `synthesis_markdown`. Editing `literature_report.md` by hand is lost the next time it is written. A rewrite sets the review's artifact back to pending, so publish it again (Step 6).
 
 In **preclinical extraction mode** (`mode: "preclinical"`), the table adds Experiment Type, Model System, Assay/Endpoint and Finding Direction, and `experiment_extraction.csv` is written. `cite_report` extracts experiments from titles and abstracts unless you pass curated `experiments` (matched to papers by PMID, then DOI). Read `references/preclinical-extraction-guide.md` for how extraction works and its limits.
 
 When full text was not requested, use the defaults and preserve the exact standard table. When full text was requested, pass `full_text_requested: true`: every paper then needs an explicit `evidence_source`, and the tool fails without writing anything, naming the first paper without one. Never infer or invent provenance.
+
+### Step 6 — Publish the report and the Literature pane
+
+1. Publish the finished `outputs/literature_report.md` with the `artifact` tool as a `document`, titled with the review's topic. If the review's `artifact.id` (in `literature_reviews`) is an artifact you can update, update that artifact instead of creating another.
+2. Record the outcome with `literature_review_record`: `status: "online"` with `artifact_id`, `artifact_url` (the artifact's `canonical_url`, which always opens its latest revision) and `version` (its revision), or `status: "failed"` with the `error`. Pass the review's `base_dir` from `literature_reviews`. Do not retry in a loop.
+3. Read the user's Amp color palette with `manage_amp` (topic `settings`, operation `get`, keys `["color_theme"]`). Amp does not pass its colors into a `pages` artifact, so the page is built in that palette. Call `literature_pane` with that value as `theme` (with no other arguments it lists every review in the workspace) and publish its `html_path` with the `artifact` tool as `pages`, titled `Literature reviews`, from `content_path`. If this thread already has that artifact (`artifact` list), update it with its ID and current revision.
+
+The pane is a snapshot: rebuild and republish it after each review, after each `literature_review_record`, and when the user asks, such as after changing their Amp color palette, reading `color_theme` again each time. Its Rebuild and Publish buttons ask the thread to do that.
 
 ## Evidence quality framework
 
@@ -161,7 +163,7 @@ Rank evidence broadly as:
 
 ### Narrative section
 
-Use concise prose with inline citations.
+Your review, passed as `synthesis_markdown`, opens `literature_report.md`: concise prose with inline citations, structured as in Step 5.
 
 ### Paper Summary Table
 
@@ -206,14 +208,13 @@ After reviewing the core paper set, optionally produce:
 
 ## Expected files
 
-Typical outputs must be placed in a dedicated subject folder under `./results/literature_review/`, for example `./results/literature_review/<subject_of_study>/`:
-- `literature_report.md`
-- `paper_summary_table.csv`
-- `search_log.md`
-- `analysis_object.json`
-- `experiment_extraction.csv` in preclinical mode
+Each review lives in `./results/literature_review/<review_name>/`:
+- `review.json` and `search_log.md`
+- `outputs/literature_report.md`, `outputs/paper_summary_table.csv` and `outputs/analysis_object.json`
+- `outputs/experiment_extraction.csv` in preclinical mode
+- `outputs/search_results.json` when you keep the merged search results
 
-Do not write these outputs directly to `./results/literature_review/` or to `./results/`, and do not reuse a previous subject folder.
+The Literature pane page is `./results/literature_review/literature_pane.html` when built from `results/`, else `literature_review/literature_pane.html` in the folder it was built from.
 
 ## Companion references
 

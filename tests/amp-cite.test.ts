@@ -152,7 +152,16 @@ test("Amp directory plugin registers its bundled skill and expected tools", asyn
 	assert.deepEqual(skills, [{ path: "skills/researching-literature" }])
 	assert.deepEqual(
 		tools.map((tool) => tool.name),
-		["literature_search", "pubmed_search", "zotero_search", "europe_pmc_fulltext", "cite_report"],
+		[
+			"literature_search",
+			"pubmed_search",
+			"zotero_search",
+			"europe_pmc_fulltext",
+			"cite_report",
+			"literature_reviews",
+			"literature_review_record",
+			"literature_pane",
+		],
 	)
 	for (const tool of tools) {
 		assert.equal(typeof tool.description, "string")
@@ -167,7 +176,16 @@ test("Amp directory plugin registers its bundled skill and expected tools", asyn
 test("bundled skill has its qualified-name metadata, gated tools, and resources", async () => {
 	const skill = await readFile(new URL("../skills/researching-literature/SKILL.md", import.meta.url), "utf8")
 	assert.match(skill, /^name: researching-literature$/m)
-	for (const tool of ["literature_search", "pubmed_search", "zotero_search", "europe_pmc_fulltext", "cite_report"]) {
+	for (const tool of [
+		"literature_search",
+		"pubmed_search",
+		"zotero_search",
+		"europe_pmc_fulltext",
+		"cite_report",
+		"literature_reviews",
+		"literature_review_record",
+		"literature_pane",
+	]) {
 		assert.match(skill, new RegExp(`^  - ${tool}$`, "m"))
 	}
 	assert.match(skill, /references\/pubmed_routine\.md/)
